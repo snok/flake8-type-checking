@@ -196,9 +196,11 @@ class Plugin:
                 return True
 
         # Don't warn if not opted-in
-        logger.info(
-            'Optional warning %s not present in selected warnings: %r. Not running it at all.',
+        logger.debug(
+            'Not reporting %s. It is an opt-in rule and was not selected. Selected rules: %r. '
+            'Add %s (or a shorter prefix) to `select` or `extend-select` to enable it.',
             code,
             selected_rules,
+            code,
         )
         return False

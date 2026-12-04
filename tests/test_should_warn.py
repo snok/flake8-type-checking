@@ -4,6 +4,7 @@ The behavior of all TC000 errors should be opt-out.
 The behavior of TC100 and TC200 errors should be opt-in.
 """
 
+import ast
 import os
 import re
 from importlib.metadata import version
@@ -99,3 +100,20 @@ def test_pyi_ignored(flake8_path):
     '''))
     result = flake8_path.run_flake8()
     assert result.out_lines == []
+
+
+def test_unselected_optional_rule_is_logged_at_debug_level(caplog):
+    import logging
+    from types import SimpleNamespace
+
+    from flake8_type_checking.plugin import Plugin
+
+    options = SimpleNamespace(select=['TC'], extended_default_select=[], enable_extensions=[], extend_select=[])
+    plugin = Plugin(tree=ast.parse(''), filename='example.py', options=options)
+
+    with caplog.at_level(logging.DEBUG, logger='flake8.type_checking'):
+        assert plugin.should_warn('TC200') is False
+
+    records = [r for r in caplog.records if 'TC200' in r.getMessage() and 'not selected' in r.getMessage()]
+    assert [r.levelno for r in records] == [logging.DEBUG]
+    assert 'Optional warning' not in records[0].getMessage()
