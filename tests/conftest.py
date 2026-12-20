@@ -8,11 +8,19 @@ from unittest.mock import Mock
 
 import pytest
 
-from flake8_type_checking.plugin import Plugin
+from flake8_type_checking.plugin import Plugin, _clear_should_warn_cache
 
 REPO_ROOT = Path(__file__).parent.parent
 
 mod = 'flake8_type_checking'
+
+
+@pytest.fixture(autouse=True)
+def _clear_should_warn_memo():
+    # should_warn memoizes per options object; drop it so one test cannot answer for the next.
+    _clear_should_warn_cache()
+    yield
+    _clear_should_warn_cache()
 
 
 @pytest.fixture(autouse=True)

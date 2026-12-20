@@ -152,10 +152,11 @@ class Plugin:
 
         for e in visitor.errors:
             code = e[2].split(':')[0]
-            if self.should_warn(code):
+            if self.should_warn(self.options, code):
                 yield e
 
-    def should_warn(self, code: str) -> bool:
+    @staticmethod
+    def should_warn(options: Namespace | None, code: str) -> bool:
         """
         Decide whether we should emit a particular warning.
 
@@ -164,41 +165,77 @@ class Plugin:
         warnings.
 
         This function is a workaround for this behavior. Stolen from flake8-bugbear because it's good.
-        """
-        logger.debug('Received code %s', code)
 
-        if code[2] == '0':
-            # Any error in the TC0XX range is safe to include by default
-            logger.debug('Returning true for code %s, as it is in the 0s range', code)
+        The decision depends only on the options and the rule code, and both stay fixed for a run, so
+        it is memoized: one answer per rule instead of one per violation. The memo lives on the options
+        object (see `_should_warn_memo`), so it dies with the run.
+        """
+        if options is None:
+            return _decide_should_warn(None, code)
+        memo = _should_warn_memo(options)
+        if code not in memo:
+            memo[code] = _decide_should_warn(options, code)
+        return memo[code]
+
+
+# Keep the memo on the options object itself so it dies with the run. A global map keyed by
+# object identity (or lru_cache) would keep every options object and its namespace alive for the
+# lifetime of the process. Options objects that reject new attributes simply get no memo.
+_SHOULD_WARN_MEMO_ATTR = '_flake8_type_checking_should_warn_memo'
+
+
+def _should_warn_memo(options: object) -> dict[str, bool]:
+    memo = getattr(options, _SHOULD_WARN_MEMO_ATTR, None)
+    if isinstance(memo, dict):
+        return memo
+    memo = {}
+    try:
+        setattr(options, _SHOULD_WARN_MEMO_ATTR, memo)
+    except (AttributeError, TypeError):
+        return memo
+    return memo
+
+
+def _clear_should_warn_cache() -> None:
+    """No-op retained for test fixtures; memos live on and die with their options object."""
+
+
+def _decide_should_warn(options: Namespace | None, code: str) -> bool:
+    logger.debug('Received code %s', code)
+
+    if code[2] == '0':
+        # Any error in the TC0XX range is safe to include by default
+        logger.debug('Returning true for code %s, as it is in the 0s range', code)
+        return True
+
+    # Our desired behavior is to have the TC100 and TC200 range disabled by default
+    # so users can opt-in to just one of them. If they've been selected in the flake8
+    # config that overrides the default
+
+    if options is None:
+        # Don't warn if not opted-in
+        logger.info('Options not provided to flake8-type-checking, optional warning %s selected.', code)
+        return False
+
+    # Test each prefix against the option lists as they are, the way flake8-bugbear does: no
+    # temporary tuple or list is built, and `select` is usually the short one.
+    extend_select = getattr(options, 'extend_select', None) if flake_version_gt_v4 else None
+    for i in range(3, len(code) + 1):
+        prefix = code[:i]
+        if (
+            (options.select and prefix in options.select)
+            or (options.extended_default_select and prefix in options.extended_default_select)
+            or (options.enable_extensions and prefix in options.enable_extensions)
+            or (extend_select and prefix in extend_select)
+        ):
+            # Warn if opted-in
             return True
 
-        # Our desired behavior is to have the TC100 and TC200 range disabled by default
-        # so users can opt-in to just one of them. If they've been selected in the flake8
-        # config that overrides the default
-
-        if self.options is None:
-            # Don't warn if not opted-in
-            logger.info('Options not provided to flake8-type-checking, optional warning %s selected.', code)
-            return False
-
-        selected_rules = tuple(
-            list(self.options.select or [])
-            + list(self.options.extended_default_select or [])
-            + list(self.options.enable_extensions or []),
-        )
-
-        if flake_version_gt_v4:
-            selected_rules += tuple(self.options.extend_select or [])
-
-        for i in range(3, len(code) + 1):
-            if code[:i] in selected_rules:
-                # Warn if opted-in
-                return True
-
-        # Don't warn if not opted-in
-        logger.info(
-            'Optional warning %s not present in selected warnings: %r. Not running it at all.',
-            code,
-            selected_rules,
-        )
-        return False
+    # Don't warn if not opted-in
+    logger.debug(
+        'Not reporting %s: it is an opt-in rule and was not selected. '
+        'Add %s (or a shorter prefix) to `select` or `extend-select` to enable it.',
+        code,
+        code,
+    )
+    return False
