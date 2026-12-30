@@ -766,9 +766,10 @@ class ImportName:
         """
         Return the import module.
 
-        The self._module value contains a trailing ".".
+        For a plain import, the imported name itself is the module.
+        For a from import, the module prefix contains a trailing ".".
         """
-        return self._module.rstrip('.')
+        return self._module.rstrip('.') if self._module else self._name
 
     @property
     def name(self) -> str:
